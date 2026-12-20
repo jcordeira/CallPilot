@@ -283,7 +283,7 @@ describe('Hub', () => {
               data: {
                 enabled: false,
                 dryRun: false,
-                waitMinutes: 5,
+                waitMinutes: 20,
                 cooldownHours: 4,
                 kapsoConfigured: false,
                 quoConfigured: false,
@@ -296,7 +296,7 @@ describe('Hub', () => {
                     trigger: 'schedule',
                     dryRun: true,
                     contactLabel: 'Alex Buyer',
-                    summary: "LoanPilot: WhatsApp from Alex Buyer, no reply in 5 min, auto-replied. 'Hi'",
+                    summary: "LoanPilot: WhatsApp from Alex Buyer, no reply in 20 min, auto-replied. 'Hi'",
                     status: 'preview',
                   },
                 ],

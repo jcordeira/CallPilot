@@ -165,7 +165,7 @@ Signature checks are off until `FUB_WEBHOOK_VERIFY=true` (or `FUB_WEBHOOK_SECRET
 
 ## WhatsApp auto-reply
 
-Off until `WHATSAPP_AUTOREPLY_ENABLED=true`. When a contact messages Joseph in a 1:1 WhatsApp chat and he does not reply within `WHATSAPP_AUTOREPLY_WAIT_MINUTES` (default 5), LoanPilot sends that contact a WhatsApp text through Kapso and texts Joseph’s cell (`FUB_LO_PHONE`) from his Quo line.
+Off until `WHATSAPP_AUTOREPLY_ENABLED=true`. When a contact messages Joseph in a 1:1 WhatsApp chat and he does not reply within `WHATSAPP_AUTOREPLY_WAIT_MINUTES` (default 20), LoanPilot sends that contact a WhatsApp text through Kapso and texts Joseph’s cell (`FUB_LO_PHONE`) from his Quo line. The same wait applies Monday–Friday and Saturday–Sunday (`America/New_York`); only the reply text changes.
 
 The timer is a Netlify scheduled function every minute (`whatsapp-autoreply`). Kapso’s `whatsapp.conversation.inactive` event is accepted as a backup signal, and the send still waits for the same timer. A reply from the WhatsApp Business app arrives as an echo with `message.kapso.origin` `business_app` and `direction` `outbound`; any outbound message to that contact after the inbound one cancels the auto-reply, except messages LoanPilot sent through the API (`origin: cloud_api` matching the weekday or weekend auto-reply, including env overrides, or a stored message id). Monday–Friday (`America/New_York`) uses `WHATSAPP_AUTOREPLY_TEXT`; Saturday and Sunday use `WHATSAPP_AUTOREPLY_WEEKEND_TEXT`. Group chats (`group_id`, `@g.us`), status events (`whatsapp.message.delivered` / `read` / `failed`, message type `status`), inbound reactions, removed reactions (empty or omitted `emoji`), history sync, and passive messages are ignored. An outbound reaction from Joseph’s WhatsApp Business app counts as a reply: Kapso’s `whatsapp.message.sent` payload (or a Business-app echo) with `type: reaction` and a non-empty `reaction.emoji`. The reaction does not have to target the pending message id. One auto-reply per contact per `WHATSAPP_AUTOREPLY_COOLDOWN_HOURS` (default 4). Messages older than `WHATSAPP_AUTOREPLY_MAX_AGE_HOURS` (default 24) are not armed, so a late history import does not blast people. State is in the `loanpilot-whatsapp` Netlify Blobs store. `WHATSAPP_AUTOREPLY_DRY_RUN=true` and Hub → Preview WhatsApp log the digest and do not send. `POST /api/hub/whatsapp` only previews.
 
@@ -193,7 +193,7 @@ Subscribe to `whatsapp.message.received` and `whatsapp.message.sent`. `whatsapp.
 |---|---|---|
 | `WHATSAPP_AUTOREPLY_ENABLED` | `false` | Master switch |
 | `WHATSAPP_AUTOREPLY_DRY_RUN` | `false` | Log the reply and the Quo alert, send nothing |
-| `WHATSAPP_AUTOREPLY_WAIT_MINUTES` | `5` | Silence before the auto-reply |
+| `WHATSAPP_AUTOREPLY_WAIT_MINUTES` | `20` | Silence before the auto-reply (weekday and weekend) |
 | `WHATSAPP_AUTOREPLY_COOLDOWN_HOURS` | `4` | Minimum gap between auto-replies to one contact |
 | `WHATSAPP_AUTOREPLY_MAX_AGE_HOURS` | `24` | Ignore inbound messages older than this |
 | `WHATSAPP_AUTOREPLY_TEXT` | Joseph’s weekday away message | WhatsApp text sent Monday–Friday (`America/New_York`) |

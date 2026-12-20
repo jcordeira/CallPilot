@@ -102,7 +102,7 @@ function isOwnReplyText(text: string): boolean {
 
 export function whatsappSettings(now: Date = new Date()) {
   return {
-    waitMinutes: intEnv('WHATSAPP_AUTOREPLY_WAIT_MINUTES', 5),
+    waitMinutes: intEnv('WHATSAPP_AUTOREPLY_WAIT_MINUTES', 20),
     cooldownHours: intEnv('WHATSAPP_AUTOREPLY_COOLDOWN_HOURS', 4),
     maxAgeHours: intEnv('WHATSAPP_AUTOREPLY_MAX_AGE_HOURS', 24),
     dryRun: env('WHATSAPP_AUTOREPLY_DRY_RUN', 'false').trim().toLowerCase() === 'true',

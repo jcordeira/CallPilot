@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import whatsappWebhook from '../../netlify/functions/whatsapp-webhook'
-import { ingestKapsoWebhook, runWhatsappAutoreply, whatsappAlert, whatsappReplyText } from '../../netlify/functions/_shared/whatsappAutoreply'
+import { ingestKapsoWebhook, runWhatsappAutoreply, whatsappAlert, whatsappReplyText, whatsappSettings } from '../../netlify/functions/_shared/whatsappAutoreply'
 import { resetWhatsappStateForTests } from '../../netlify/functions/_shared/whatsappStore'
 
 const secret = 'kapso-test-secret'
@@ -15,7 +15,7 @@ function envOn() {
   process.env.FUB_LO_PHONE = joseph
   process.env.KAPSO_WEBHOOK_SECRET = secret
   process.env.KAPSO_PHONE_NUMBER_ID = '123'
-  process.env.WHATSAPP_AUTOREPLY_WAIT_MINUTES = '5'
+  delete process.env.WHATSAPP_AUTOREPLY_WAIT_MINUTES
   process.env.WHATSAPP_AUTOREPLY_COOLDOWN_HOURS = '4'
   process.env.WHATSAPP_AUTOREPLY_MAX_AGE_HOURS = '24'
   delete process.env.WHATSAPP_AUTOREPLY_DRY_RUN
@@ -102,7 +102,7 @@ describe('whatsapp auto-reply', () => {
     const alerts: { to: string; content: string }[] = []
     expect((await inbound(started)).recorded).toBe(1)
     const early = await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 4 * 60_000),
+      now: new Date(started.getTime() + 19 * 60_000),
       sendWhatsapp: async (input) => {
         whatsapp.push(input)
         return { id: 'wamid.out' }
@@ -114,7 +114,7 @@ describe('whatsapp auto-reply', () => {
     })
     expect(early.deliveries).toHaveLength(0)
     const due = await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 5 * 60_000),
+      now: new Date(started.getTime() + 20 * 60_000),
       sendWhatsapp: async (input) => {
         whatsapp.push(input)
         return { id: 'wamid.out' }
@@ -128,7 +128,7 @@ describe('whatsapp auto-reply', () => {
     expect(alerts).toEqual([
       {
         to: joseph,
-        content: "LoanPilot: WhatsApp from Alex Buyer, no reply in 5 min, auto-replied. 'Can we talk about the rate?'",
+        content: "LoanPilot: WhatsApp from Alex Buyer, no reply in 20 min, auto-replied. 'Can we talk about the rate?'",
       },
     ])
     expect(due.deliveries[0]?.status).toBe('sent')
@@ -152,7 +152,7 @@ describe('whatsapp auto-reply', () => {
     })
     expect(reply.cancelled).toBe(1)
     const due = await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 10 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
     })
@@ -189,7 +189,7 @@ describe('whatsapp auto-reply', () => {
     })
     expect(wrapped.cancelled).toBe(1)
     const due = await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 10 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert,
     })
@@ -229,7 +229,7 @@ describe('whatsapp auto-reply', () => {
     await resetWhatsappStateForTests()
     await inbound(started, 'wamid.history-in')
     const fromHistory = await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 10 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert,
       listMessages: async () => [{
@@ -296,7 +296,7 @@ describe('whatsapp auto-reply', () => {
     expect(removed.cancelled).toBe(0)
     expect(omitted.cancelled).toBe(0)
     await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 10 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
       listMessages: async () => [{
@@ -363,7 +363,7 @@ describe('whatsapp auto-reply', () => {
     expect(later.recorded).toBe(0)
     expect(later.cancelled).toBe(0)
     await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 10 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
     })
@@ -387,7 +387,7 @@ describe('whatsapp auto-reply', () => {
     })
     expect(echo.cancelled).toBe(0)
     await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 6 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
     })
@@ -399,7 +399,7 @@ describe('whatsapp auto-reply', () => {
     const sendAlert = vi.fn(async () => ({ id: 'sms-1' }))
     await inbound(started, 'wamid.first')
     await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 5 * 60_000),
+      now: new Date(started.getTime() + 20 * 60_000),
       sendWhatsapp,
       sendAlert,
     })
@@ -415,7 +415,7 @@ describe('whatsapp auto-reply', () => {
     const later = new Date(started.getTime() + 5 * 3_600_000)
     expect((await inbound(later, 'wamid.third')).recorded).toBe(1)
     await runWhatsappAutoreply({
-      now: new Date(later.getTime() + 5 * 60_000),
+      now: new Date(later.getTime() + 20 * 60_000),
       sendWhatsapp,
       sendAlert,
     })
@@ -453,7 +453,7 @@ describe('whatsapp auto-reply', () => {
     expect(status.recorded).toBe(0)
     expect(story.recorded).toBe(0)
     const due = await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 10 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
     })
@@ -534,7 +534,7 @@ describe('whatsapp auto-reply', () => {
     })
     expect(echo.cancelled).toBe(1)
     const due = await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 6 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert,
     })
@@ -544,7 +544,7 @@ describe('whatsapp auto-reply', () => {
     await resetWhatsappStateForTests()
     await inbound(started, 'wamid.missed-echo')
     const missed = await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 6 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert,
       listMessages: async () => [{
@@ -567,7 +567,7 @@ describe('whatsapp auto-reply', () => {
       return { id: 'wamid.out' }
     })
     await inbound(started, 'wamid.once')
-    const due = new Date(started.getTime() + 6 * 60_000)
+    const due = new Date(started.getTime() + 21 * 60_000)
     const runs = await Promise.all([
       runWhatsappAutoreply({ now: due, trigger: 'schedule', sendWhatsapp, sendAlert: async () => ({ id: 'sms-1' }) }),
       runWhatsappAutoreply({ now: due, trigger: 'webhook', sendWhatsapp, sendAlert: async () => ({ id: 'sms-2' }) }),
@@ -580,14 +580,14 @@ describe('whatsapp auto-reply', () => {
     const sendWhatsapp = vi.fn(async () => ({ id: 'wamid.out' }))
     await inbound(started, 'wamid.cool-1')
     await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 5 * 60_000),
+      now: new Date(started.getTime() + 20 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
     })
-    const again = await inbound(new Date(started.getTime() + 20 * 60_000), 'wamid.cool-2')
+    const again = await inbound(new Date(started.getTime() + 40 * 60_000), 'wamid.cool-2')
     expect(again.recorded).toBe(0)
     await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 30 * 60_000),
+      now: new Date(started.getTime() + 50 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
     })
@@ -613,7 +613,7 @@ describe('whatsapp auto-reply', () => {
     expect(retry.skipped).toBe('duplicate')
     const sendWhatsapp = vi.fn(async () => ({ id: 'wamid.out' }))
     await runWhatsappAutoreply({
-      now: new Date(started.getTime() + 6 * 60_000),
+      now: new Date(started.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
     })
@@ -621,8 +621,8 @@ describe('whatsapp auto-reply', () => {
   })
 
   it('builds the Quo alert with the wait and a snippet', () => {
-    expect(whatsappAlert('Alex Buyer', 5, 'Can we talk about the rate?')).toBe(
-      "LoanPilot: WhatsApp from Alex Buyer, no reply in 5 min, auto-replied. 'Can we talk about the rate?'",
+    expect(whatsappAlert('Alex Buyer', 20, 'Can we talk about the rate?')).toBe(
+      "LoanPilot: WhatsApp from Alex Buyer, no reply in 20 min, auto-replied. 'Can we talk about the rate?'",
     )
   })
 
@@ -660,7 +660,7 @@ describe('whatsapp auto-reply', () => {
     const whatsapp: { to?: string; body: string }[] = []
     expect((await inbound(saturday, 'wamid.sat')).recorded).toBe(1)
     await runWhatsappAutoreply({
-      now: new Date(saturday.getTime() + 5 * 60_000),
+      now: new Date(saturday.getTime() + 20 * 60_000),
       sendWhatsapp: async (input) => {
         whatsapp.push(input)
         return { id: 'wamid.sat-out' }
@@ -676,7 +676,7 @@ describe('whatsapp auto-reply', () => {
     const overridden: { body: string }[] = []
     expect((await inbound(saturday, 'wamid.sat-override')).recorded).toBe(1)
     await runWhatsappAutoreply({
-      now: new Date(saturday.getTime() + 5 * 60_000),
+      now: new Date(saturday.getTime() + 20 * 60_000),
       sendWhatsapp: async (input) => {
         overridden.push(input)
         return { id: 'wamid.sat-override-out' }
@@ -704,7 +704,7 @@ describe('whatsapp auto-reply', () => {
     })
     expect(echo.cancelled).toBe(0)
     await runWhatsappAutoreply({
-      now: new Date(saturday.getTime() + 6 * 60_000),
+      now: new Date(saturday.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
     })
@@ -783,7 +783,7 @@ describe('whatsapp auto-reply', () => {
     expect(defaultWeekendEcho.cancelled).toBe(0)
 
     await runWhatsappAutoreply({
-      now: new Date(saturday.getTime() + 6 * 60_000),
+      now: new Date(saturday.getTime() + 21 * 60_000),
       sendWhatsapp,
       sendAlert: async () => ({ id: 'sms-1' }),
       listMessages: async () => [
@@ -809,5 +809,106 @@ describe('whatsapp auto-reply', () => {
     })
     expect(sendWhatsapp).toHaveBeenCalledOnce()
     expect(sendWhatsapp).toHaveBeenCalledWith(expect.objectContaining({ body: 'Weekend override from Joseph' }))
+  })
+
+  it('defaults waitMinutes to 20 on weekdays and weekends', () => {
+    delete process.env.WHATSAPP_AUTOREPLY_WAIT_MINUTES
+    const weekday = new Date('2026-10-02T15:00:00.000Z') // Friday 11:00 ET
+    const weekend = new Date('2026-10-10T16:00:00.000Z') // Saturday 12:00 ET
+    expect(whatsappSettings(weekday).waitMinutes).toBe(20)
+    expect(whatsappSettings(weekend).waitMinutes).toBe(20)
+    expect(whatsappSettings(weekday).replyText).toContain("I'm on another call")
+    expect(whatsappSettings(weekend).replyText).toContain('on weekends')
+  })
+
+  it('does not auto-reply after 10 or 19 minutes and does auto-reply after 20 minutes on a weekday', async () => {
+    delete process.env.WHATSAPP_AUTOREPLY_WAIT_MINUTES
+    const sendWhatsapp = vi.fn(async () => ({ id: 'wamid.out' }))
+    const sendAlert = vi.fn(async () => ({ id: 'sms-1' }))
+    expect((await inbound(started, 'wamid.wait-weekday')).recorded).toBe(1)
+
+    const after10 = await runWhatsappAutoreply({
+      now: new Date(started.getTime() + 10 * 60_000),
+      sendWhatsapp,
+      sendAlert,
+    })
+    expect(after10.deliveries).toHaveLength(0)
+    expect(sendWhatsapp).not.toHaveBeenCalled()
+
+    const after19 = await runWhatsappAutoreply({
+      now: new Date(started.getTime() + 19 * 60_000),
+      sendWhatsapp,
+      sendAlert,
+    })
+    expect(after19.deliveries).toHaveLength(0)
+    expect(sendWhatsapp).not.toHaveBeenCalled()
+
+    const after20 = await runWhatsappAutoreply({
+      now: new Date(started.getTime() + 20 * 60_000),
+      sendWhatsapp,
+      sendAlert,
+    })
+    expect(after20.deliveries[0]?.status).toBe('sent')
+    expect(sendWhatsapp).toHaveBeenCalledOnce()
+    expect(sendWhatsapp).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining("I'm on another call") }))
+  })
+
+  it('does not auto-reply after 10 or 19 minutes and does auto-reply after 20 minutes on a weekend', async () => {
+    delete process.env.WHATSAPP_AUTOREPLY_WAIT_MINUTES
+    const saturday = new Date('2026-10-10T16:00:00.000Z')
+    const sendWhatsapp = vi.fn(async () => ({ id: 'wamid.out' }))
+    const sendAlert = vi.fn(async () => ({ id: 'sms-1' }))
+    expect((await inbound(saturday, 'wamid.wait-weekend')).recorded).toBe(1)
+
+    const after10 = await runWhatsappAutoreply({
+      now: new Date(saturday.getTime() + 10 * 60_000),
+      sendWhatsapp,
+      sendAlert,
+    })
+    expect(after10.deliveries).toHaveLength(0)
+    expect(sendWhatsapp).not.toHaveBeenCalled()
+
+    const after19 = await runWhatsappAutoreply({
+      now: new Date(saturday.getTime() + 19 * 60_000),
+      sendWhatsapp,
+      sendAlert,
+    })
+    expect(after19.deliveries).toHaveLength(0)
+    expect(sendWhatsapp).not.toHaveBeenCalled()
+
+    const after20 = await runWhatsappAutoreply({
+      now: new Date(saturday.getTime() + 20 * 60_000),
+      sendWhatsapp,
+      sendAlert,
+    })
+    expect(after20.deliveries[0]?.status).toBe('sent')
+    expect(sendWhatsapp).toHaveBeenCalledOnce()
+    expect(sendWhatsapp).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining('on weekends') }))
+  })
+
+  it('lets WHATSAPP_AUTOREPLY_WAIT_MINUTES override the 20-minute default', async () => {
+    process.env.WHATSAPP_AUTOREPLY_WAIT_MINUTES = '7'
+    expect(whatsappSettings(started).waitMinutes).toBe(7)
+    expect(whatsappSettings(new Date('2026-10-10T16:00:00.000Z')).waitMinutes).toBe(7)
+
+    const sendWhatsapp = vi.fn(async () => ({ id: 'wamid.out' }))
+    const sendAlert = vi.fn(async () => ({ id: 'sms-1' }))
+    expect((await inbound(started, 'wamid.wait-override')).recorded).toBe(1)
+
+    const after6 = await runWhatsappAutoreply({
+      now: new Date(started.getTime() + 6 * 60_000),
+      sendWhatsapp,
+      sendAlert,
+    })
+    expect(after6.deliveries).toHaveLength(0)
+    expect(sendWhatsapp).not.toHaveBeenCalled()
+
+    const after7 = await runWhatsappAutoreply({
+      now: new Date(started.getTime() + 7 * 60_000),
+      sendWhatsapp,
+      sendAlert,
+    })
+    expect(after7.deliveries[0]?.status).toBe('sent')
+    expect(sendWhatsapp).toHaveBeenCalledOnce()
   })
 })
