@@ -1,3 +1,4 @@
+import { zonedParts } from './commandTime'
 import { env, isDemoMode } from './env'
 import { kapsoConfigured, listKapsoMessages, sendKapsoText, type KapsoListedMessage } from './kapso'
 import { normalizePhone } from './loaReminders'
@@ -15,6 +16,11 @@ import {
 
 const DEFAULT_REPLY =
   "Thanks for your message! I'm on another call or in a meeting right now and will get back to you as soon as possible. - Joseph"
+
+const DEFAULT_WEEKEND_REPLY =
+  "Thanks for your message! Sorry for any delay—on weekends I'm usually with family or running errands and not on my phone all day, so I'll get back to you ASAP. If you'd like to speak during the week, you can book a time here: https://calendar.app.google/kjC6Zv3UjgN5veft7 - Joseph"
+
+const REPLY_TIME_ZONE = 'America/New_York'
 
 const IGNORED_TYPES = new Set(['system', 'unsupported', 'status', 'ephemeral', 'revoke'])
 const STATUS_EVENTS = new Set(['whatsapp.message.delivered', 'whatsapp.message.read', 'whatsapp.message.failed'])
@@ -65,13 +71,42 @@ export function whatsappAutoreplyEnabled(): boolean {
   return env('WHATSAPP_AUTOREPLY_ENABLED', 'false').trim().toLowerCase() === 'true'
 }
 
-export function whatsappSettings() {
+function weekdayReplyText(): string {
+  return env('WHATSAPP_AUTOREPLY_TEXT').trim() || DEFAULT_REPLY
+}
+
+function weekendReplyText(): string {
+  return env('WHATSAPP_AUTOREPLY_WEEKEND_TEXT').trim() || DEFAULT_WEEKEND_REPLY
+}
+
+/** Saturday and Sunday in America/New_York. weekday 0 = Sunday, 6 = Saturday. */
+export function whatsappWeekend(now: Date): boolean {
+  const weekday = zonedParts(now, REPLY_TIME_ZONE).weekday
+  return weekday === 0 || weekday === 6
+}
+
+/** Monday–Friday uses the weekday text; Saturday–Sunday uses the weekend text. */
+export function whatsappReplyText(now: Date = new Date()): string {
+  return whatsappWeekend(now) ? weekendReplyText() : weekdayReplyText()
+}
+
+/** Weekday and weekend auto-replies, including env overrides and the built-in defaults. */
+export function whatsappOwnReplyTexts(): string[] {
+  const texts = [weekdayReplyText(), weekendReplyText(), DEFAULT_REPLY, DEFAULT_WEEKEND_REPLY]
+  return [...new Set(texts.filter(Boolean))]
+}
+
+function isOwnReplyText(text: string): boolean {
+  return whatsappOwnReplyTexts().includes(text)
+}
+
+export function whatsappSettings(now: Date = new Date()) {
   return {
     waitMinutes: intEnv('WHATSAPP_AUTOREPLY_WAIT_MINUTES', 5),
     cooldownHours: intEnv('WHATSAPP_AUTOREPLY_COOLDOWN_HOURS', 4),
     maxAgeHours: intEnv('WHATSAPP_AUTOREPLY_MAX_AGE_HOURS', 24),
     dryRun: env('WHATSAPP_AUTOREPLY_DRY_RUN', 'false').trim().toLowerCase() === 'true',
-    replyText: env('WHATSAPP_AUTOREPLY_TEXT').trim() || DEFAULT_REPLY,
+    replyText: whatsappReplyText(now),
   }
 }
 
@@ -231,10 +266,10 @@ function rememberId(state: WhatsappState, id: string) {
   state.ownMessageIds.push(id)
 }
 
-function isOwnApiMessage(message: Rec, state: WhatsappState, replyText: string): boolean {
+function isOwnApiMessage(message: Rec, state: WhatsappState): boolean {
   const id = typeof message.id === 'string' ? message.id : ''
   if (id && state.ownMessageIds.includes(id)) return true
-  return originOf(message) === 'cloud_api' && messageText(message) === replyText
+  return originOf(message) === 'cloud_api' && isOwnReplyText(messageText(message))
 }
 
 function metaEchoes(record: Rec): { event: string; payload: Rec }[] {
@@ -369,7 +404,7 @@ export async function ingestKapsoWebhook(input: {
       changed = true
     }
     if (direction === 'outbound') {
-      if (isOwnApiMessage(message, state, settings.replyText)) continue
+      if (isOwnApiMessage(message, state)) continue
       if (cancelPending(state, message, conversation, messageTime(message, now))) base.cancelled += 1
       changed = true
       continue
@@ -468,13 +503,13 @@ function sameParty(message: Rec, pending: WhatsappPending): boolean {
   return raw.some((value) => normalizePhone(value) === pending.phone)
 }
 
-function historyBlocks(messages: Rec[], state: WhatsappState, pending: WhatsappPending, replyText: string): boolean {
+function historyBlocks(messages: Rec[], state: WhatsappState, pending: WhatsappPending): boolean {
   const inboundAt = new Date(pending.inboundAt).getTime()
   return messages.some((message) => {
     if (directionOf(message) !== 'outbound') return false
     if (!sameParty(message, pending)) return false
     if (messageTime(message, new Date(0)).getTime() + 1000 < inboundAt) return false
-    if (isOwnApiMessage(message, state, replyText)) return false
+    if (isOwnApiMessage(message, state)) return false
     if (isReaction(message) && !reactionEmoji(message)) return false
     return true
   })
@@ -494,7 +529,7 @@ export async function runWhatsappAutoreply(options?: {
 }): Promise<WhatsappRun> {
   const now = options?.now ?? new Date()
   const trigger = options?.trigger ?? 'schedule'
-  const settings = whatsappSettings()
+  const settings = whatsappSettings(now)
   const enabled = whatsappAutoreplyEnabled()
   const dryRun = options?.dryRun === true || (enabled && settings.dryRun)
   const base: WhatsappRun = { ok: true, enabled, dryRun, trigger, deliveries: [] }
@@ -569,7 +604,7 @@ export async function runWhatsappAutoreply(options?: {
         await releaseAutoreplyClaim(key, pending.messageId)
         continue
       }
-      if (historyBlocks(history, state, pending, settings.replyText)) {
+      if (historyBlocks(history, state, pending)) {
         noteAnswered(state, key, now)
         delete state.pending[key]
         pushLog(state, {

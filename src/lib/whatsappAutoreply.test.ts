@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import whatsappWebhook from '../../netlify/functions/whatsapp-webhook'
-import { ingestKapsoWebhook, runWhatsappAutoreply, whatsappAlert } from '../../netlify/functions/_shared/whatsappAutoreply'
+import { ingestKapsoWebhook, runWhatsappAutoreply, whatsappAlert, whatsappReplyText } from '../../netlify/functions/_shared/whatsappAutoreply'
 import { resetWhatsappStateForTests } from '../../netlify/functions/_shared/whatsappStore'
 
 const secret = 'kapso-test-secret'
@@ -20,6 +20,7 @@ function envOn() {
   process.env.WHATSAPP_AUTOREPLY_MAX_AGE_HOURS = '24'
   delete process.env.WHATSAPP_AUTOREPLY_DRY_RUN
   delete process.env.WHATSAPP_AUTOREPLY_TEXT
+  delete process.env.WHATSAPP_AUTOREPLY_WEEKEND_TEXT
   delete process.env.KAPSO_API_KEY
   delete process.env.QUO_API_KEY
   delete process.env.QUO_FROM_NUMBER
@@ -82,6 +83,7 @@ afterEach(() => {
     'WHATSAPP_AUTOREPLY_COOLDOWN_HOURS',
     'WHATSAPP_AUTOREPLY_MAX_AGE_HOURS',
     'WHATSAPP_AUTOREPLY_TEXT',
+    'WHATSAPP_AUTOREPLY_WEEKEND_TEXT',
     'KAPSO_API_KEY',
     'KAPSO_PHONE_NUMBER_ID',
     'KAPSO_WEBHOOK_SECRET',
@@ -622,5 +624,190 @@ describe('whatsapp auto-reply', () => {
     expect(whatsappAlert('Alex Buyer', 5, 'Can we talk about the rate?')).toBe(
       "LoanPilot: WhatsApp from Alex Buyer, no reply in 5 min, auto-replied. 'Can we talk about the rate?'",
     )
+  })
+
+  it('uses the weekday reply Monday–Friday ET and the weekend reply Saturday–Sunday ET', () => {
+    const weekday =
+      "Thanks for your message! I'm on another call or in a meeting right now and will get back to you as soon as possible. - Joseph"
+    const weekend =
+      "Thanks for your message! Sorry for any delay—on weekends I'm usually with family or running errands and not on my phone all day, so I'll get back to you ASAP. If you'd like to speak during the week, you can book a time here: https://calendar.app.google/kjC6Zv3UjgN5veft7 - Joseph"
+
+    expect(whatsappReplyText(new Date('2026-10-05T15:00:00.000Z'))).toBe(weekday) // Monday 11:00 ET
+    expect(whatsappReplyText(new Date('2026-10-02T15:00:00.000Z'))).toBe(weekday) // Friday 11:00 ET
+    expect(whatsappReplyText(new Date('2026-10-10T03:59:00.000Z'))).toBe(weekday) // Friday 23:59 ET
+    expect(whatsappReplyText(new Date('2026-10-10T04:00:00.000Z'))).toBe(weekend) // Saturday 00:00 ET
+    expect(whatsappReplyText(new Date('2026-10-11T16:00:00.000Z'))).toBe(weekend) // Sunday 12:00 ET
+    expect(whatsappReplyText(new Date('2026-10-12T03:59:00.000Z'))).toBe(weekend) // Sunday 23:59 ET
+    expect(whatsappReplyText(new Date('2026-10-12T04:00:00.000Z'))).toBe(weekday) // Monday 00:00 ET
+
+    expect(whatsappReplyText(new Date('2026-11-07T04:59:00.000Z'))).toBe(weekday) // Friday 23:59 EST
+    expect(whatsappReplyText(new Date('2026-11-07T05:00:00.000Z'))).toBe(weekend) // Saturday 00:00 EST
+    expect(whatsappReplyText(new Date('2026-11-09T04:59:00.000Z'))).toBe(weekend) // Sunday 23:59 EST
+    expect(whatsappReplyText(new Date('2026-11-09T05:00:00.000Z'))).toBe(weekday) // Monday 00:00 EST
+  })
+
+  it('lets WHATSAPP_AUTOREPLY_TEXT and WHATSAPP_AUTOREPLY_WEEKEND_TEXT override the defaults', () => {
+    process.env.WHATSAPP_AUTOREPLY_TEXT = 'Weekday override from Joseph'
+    process.env.WHATSAPP_AUTOREPLY_WEEKEND_TEXT = 'Weekend override from Joseph'
+    expect(whatsappReplyText(new Date('2026-10-09T15:00:00.000Z'))).toBe('Weekday override from Joseph')
+    expect(whatsappReplyText(new Date('2026-10-10T16:00:00.000Z'))).toBe('Weekend override from Joseph')
+    delete process.env.WHATSAPP_AUTOREPLY_WEEKEND_TEXT
+    expect(whatsappReplyText(new Date('2026-10-10T16:00:00.000Z'))).toContain('on weekends')
+  })
+
+  it('sends the weekend auto-reply on Saturday ET and still honors the weekend env override', async () => {
+    const saturday = new Date('2026-10-10T16:00:00.000Z')
+    const whatsapp: { to?: string; body: string }[] = []
+    expect((await inbound(saturday, 'wamid.sat')).recorded).toBe(1)
+    await runWhatsappAutoreply({
+      now: new Date(saturday.getTime() + 5 * 60_000),
+      sendWhatsapp: async (input) => {
+        whatsapp.push(input)
+        return { id: 'wamid.sat-out' }
+      },
+      sendAlert: async () => ({ id: 'sms-1' }),
+    })
+    expect(whatsapp[0]?.body).toBe(
+      "Thanks for your message! Sorry for any delay—on weekends I'm usually with family or running errands and not on my phone all day, so I'll get back to you ASAP. If you'd like to speak during the week, you can book a time here: https://calendar.app.google/kjC6Zv3UjgN5veft7 - Joseph",
+    )
+
+    await resetWhatsappStateForTests()
+    process.env.WHATSAPP_AUTOREPLY_WEEKEND_TEXT = 'Weekend override from Joseph'
+    const overridden: { body: string }[] = []
+    expect((await inbound(saturday, 'wamid.sat-override')).recorded).toBe(1)
+    await runWhatsappAutoreply({
+      now: new Date(saturday.getTime() + 5 * 60_000),
+      sendWhatsapp: async (input) => {
+        overridden.push(input)
+        return { id: 'wamid.sat-override-out' }
+      },
+      sendAlert: async () => ({ id: 'sms-1' }),
+    })
+    expect(overridden[0]?.body).toBe('Weekend override from Joseph')
+  })
+
+  it('does not treat LoanPilot’s weekend API echo as Joseph’s reply', async () => {
+    const saturday = new Date('2026-10-10T16:00:00.000Z')
+    const sendWhatsapp = vi.fn(async () => ({ id: 'wamid.out' }))
+    await inbound(saturday, 'wamid.weekend-in')
+    const echo = await ingestKapsoWebhook({
+      event: 'whatsapp.message.sent',
+      now: new Date(saturday.getTime() + 30_000),
+      idempotencyKey: 'echo-weekend',
+      body: message({
+        id: 'wamid.api-weekend',
+        at: new Date(saturday.getTime() + 30_000),
+        direction: 'outbound',
+        origin: 'cloud_api',
+        body: "Thanks for your message! Sorry for any delay—on weekends I'm usually with family or running errands and not on my phone all day, so I'll get back to you ASAP. If you'd like to speak during the week, you can book a time here: https://calendar.app.google/kjC6Zv3UjgN5veft7 - Joseph",
+      }),
+    })
+    expect(echo.cancelled).toBe(0)
+    await runWhatsappAutoreply({
+      now: new Date(saturday.getTime() + 6 * 60_000),
+      sendWhatsapp,
+      sendAlert: async () => ({ id: 'sms-1' }),
+    })
+    expect(sendWhatsapp).toHaveBeenCalledOnce()
+  })
+
+  it('recognizes weekday, weekend, and override auto-replies across the ET day boundary', async () => {
+    const weekday =
+      "Thanks for your message! I'm on another call or in a meeting right now and will get back to you as soon as possible. - Joseph"
+    const weekend =
+      "Thanks for your message! Sorry for any delay—on weekends I'm usually with family or running errands and not on my phone all day, so I'll get back to you ASAP. If you'd like to speak during the week, you can book a time here: https://calendar.app.google/kjC6Zv3UjgN5veft7 - Joseph"
+    const sendWhatsapp = vi.fn(async () => ({ id: 'wamid.out' }))
+
+    const saturday = new Date('2026-10-10T04:05:00.000Z')
+    await inbound(saturday, 'wamid.cross-in')
+    const weekdayEchoOnSaturday = await ingestKapsoWebhook({
+      event: 'whatsapp.message.sent',
+      now: new Date(saturday.getTime() + 30_000),
+      idempotencyKey: 'echo-weekday-on-sat',
+      body: message({
+        id: 'wamid.api-weekday-sat',
+        at: new Date(saturday.getTime() + 30_000),
+        direction: 'outbound',
+        origin: 'cloud_api',
+        body: weekday,
+      }),
+    })
+    expect(weekdayEchoOnSaturday.cancelled).toBe(0)
+
+    await resetWhatsappStateForTests()
+    const monday = new Date('2026-10-12T04:05:00.000Z')
+    await inbound(monday, 'wamid.mon-in')
+    const weekendEchoOnMonday = await ingestKapsoWebhook({
+      event: 'whatsapp.message.sent',
+      now: new Date(monday.getTime() + 30_000),
+      idempotencyKey: 'echo-weekend-on-mon',
+      body: message({
+        id: 'wamid.api-weekend-mon',
+        at: new Date(monday.getTime() + 30_000),
+        direction: 'outbound',
+        origin: 'cloud_api',
+        body: weekend,
+      }),
+    })
+    expect(weekendEchoOnMonday.cancelled).toBe(0)
+
+    await resetWhatsappStateForTests()
+    process.env.WHATSAPP_AUTOREPLY_TEXT = 'Weekday override from Joseph'
+    process.env.WHATSAPP_AUTOREPLY_WEEKEND_TEXT = 'Weekend override from Joseph'
+    await inbound(saturday, 'wamid.override-in')
+    const overrideEcho = await ingestKapsoWebhook({
+      event: 'whatsapp.message.sent',
+      now: new Date(saturday.getTime() + 30_000),
+      idempotencyKey: 'echo-override',
+      body: message({
+        id: 'wamid.api-override',
+        at: new Date(saturday.getTime() + 30_000),
+        direction: 'outbound',
+        origin: 'cloud_api',
+        body: 'Weekend override from Joseph',
+      }),
+    })
+    expect(overrideEcho.cancelled).toBe(0)
+    const defaultWeekendEcho = await ingestKapsoWebhook({
+      event: 'whatsapp.message.sent',
+      now: new Date(saturday.getTime() + 45_000),
+      idempotencyKey: 'echo-default-weekend',
+      body: message({
+        id: 'wamid.api-default-weekend',
+        at: new Date(saturday.getTime() + 45_000),
+        direction: 'outbound',
+        origin: 'cloud_api',
+        body: weekend,
+      }),
+    })
+    expect(defaultWeekendEcho.cancelled).toBe(0)
+
+    await runWhatsappAutoreply({
+      now: new Date(saturday.getTime() + 6 * 60_000),
+      sendWhatsapp,
+      sendAlert: async () => ({ id: 'sms-1' }),
+      listMessages: async () => [
+        {
+          id: 'wamid.api-override',
+          timestamp: String(Math.floor((saturday.getTime() + 30_000) / 1000)),
+          type: 'text',
+          from: '15169969070',
+          to: contact,
+          text: { body: 'Weekend override from Joseph' },
+          kapso: { direction: 'outbound', origin: 'cloud_api', content: 'Weekend override from Joseph' },
+        },
+        {
+          id: 'wamid.api-weekday-history',
+          timestamp: String(Math.floor((saturday.getTime() + 40_000) / 1000)),
+          type: 'text',
+          from: '15169969070',
+          to: contact,
+          text: { body: weekday },
+          kapso: { direction: 'outbound', origin: 'cloud_api', content: weekday },
+        },
+      ],
+    })
+    expect(sendWhatsapp).toHaveBeenCalledOnce()
+    expect(sendWhatsapp).toHaveBeenCalledWith(expect.objectContaining({ body: 'Weekend override from Joseph' }))
   })
 })
